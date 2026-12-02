@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>글리프 9.5×11인치 시험 인쇄</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#fff;color:#111;font:15px system-ui,sans-serif}
+header{padding:16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-bottom:1px solid #ddd}
+button{min-height:48px;padding:10px 16px;background:#fff;border:1px solid #888;border-radius:4px;color:#111;font:inherit;cursor:pointer}
+button#print{background:#111;color:#fff}button:disabled{opacity:.4;cursor:default}
+#status{margin:12px 16px;line-height:1.5}#sheet{width:min(180mm,calc(100% - 32px));margin:20px auto}
+svg{display:block;width:100%;height:auto;shape-rendering:crispEdges}
+@page{size:241.3mm 279.4mm;margin:10mm}
+@media print{header,#status{display:none!important}body{margin:0}#sheet{width:180mm;height:252mm;margin:0 auto;break-inside:avoid}svg{width:180mm;height:252mm}}
+</style>
+<header>
+<button id="archive">저장된 글리프로 준비</button>
+<button id="capture">화면의 다음 5개로 준비</button>
+<button id="print" disabled>인쇄</button>
+</header>
+<p id="status" role="status">저장된 글리프 확인 중…</p>
+<main id="sheet"><svg viewBox="0 0 200 280" aria-label="9.5×11인치 전산용지 한 장, 글리프 5열 7행"></svg></main>
+<script>
+const status=document.querySelector('#status'),printButton=document.querySelector('#print'),svg=document.querySelector('svg');
+let frozen=null,serial=0,armed=false;
+function freeze(data){
+ if(data.columns!==5||data.rows!==7||data.glyphs?.length!==35||!data.glyphs.every(g=>g.grid?.length===36&&g.grid.every(row=>typeof row==='string'&&/^[01]{36}$/.test(row))))throw Error('Invalid print sheet');
+ frozen=data;armed=false;
+ const cells=[];
+ data.glyphs.forEach((glyph,index)=>glyph.grid.forEach((row,y)=>{
+  for(let x=0;x<36;x++)if(row[x]==='1')cells.push(`M${2+(index%5)*40+x} ${2+Math.floor(index/5)*40+y}h1v1h-1z`);
+ }));
+ const path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d',cells.join(''));path.setAttribute('fill','#000');svg.replaceChildren(path);
+ printButton.disabled=false;
+ status.textContent=data.source==='captured-row-repeated'?'9.5×11인치 전산용지 1장 · 완성된 5개를 7행 반복 · 인쇄 준비됨':'9.5×11인치 전산용지 1장 · 서로 다른 글리프 35개 · 5열 × 7행 · 인쇄 준비됨';
+}
+async function archive(){
+ const token=++serial;armed=false;printButton.disabled=true;
+ status.textContent='저장된 글리프 확인 중…';
+ try{const response=await fetch('/print-library',{cache:'no-store'});if(!response.ok)throw Error('자료를 확인할 수 없음');const data=await response.json();if(token===serial)freeze(data);}
+ catch(error){if(token===serial)status.textContent='저장된 글리프를 준비하지 못했어. 서버 상태를 확인해줘.';}
+}
+async function capture(token){
+ if(!armed||token!==serial)return;
+ try{
+  const response=await fetch('/print-ready',{cache:'no-store',signal:AbortSignal.timeout(3000)});
+  if(response.ok){const data=await response.json();if(armed&&token===serial)freeze(data);return;}
+ }catch(error){}
+ if(armed&&token===serial)setTimeout(()=>capture(token),200);
+}
+document.querySelector('#archive').onclick=archive;
+document.querySelector('#capture').onclick=()=>{armed=true;frozen=null;printButton.disabled=true;svg.replaceChildren();status.textContent='화면에서 5개가 모두 완성되기를 기다리는 중…';capture(++serial);};
+printButton.onclick=()=>{if(frozen)window.print();};
+archive();
+</script>
+</html>

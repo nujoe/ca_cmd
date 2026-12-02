@@ -1,0 +1,8 @@
+{
+  "route": "pi",
+  "form": "9.5x11",
+  "pi_host": "pi@192.0.2.1",
+  "pi_script": "/home/pi/ca_printing/pi_receiver.py",
+  "ssh_identity": "",
+  "windows_printer": ""
+}

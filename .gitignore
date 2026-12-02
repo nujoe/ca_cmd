@@ -1,0 +1,6 @@
+*.agekey
+*.zip
+*.zip.age
+*.sqlite*
+.env
+__pycache__/

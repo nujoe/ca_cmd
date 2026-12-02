@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pi 인쇄 시험</title>
+<style>body{font:18px system-ui;margin:24px;max-width:800px;color:#111;background:white}textarea{box-sizing:border-box;width:100%;height:150px;font:18px monospace;padding:12px}button{font:inherit;padding:16px 24px;margin:16px 0}p{line-height:1.6}</style>
+<h1>글리프 한 개 시험</h1>
+<p>아래 명령을 복사한 뒤 터미널에 붙여넣고 Enter를 누르세요. 명령을 실행하면 글리프 한 개를 인쇄합니다. 오류나 무반응이면 다시 실행하지 마세요.</p>
+<textarea id="command" readonly aria-label="인쇄 시험 명령" spellcheck="false">curl -f --max-time 20 http://192.0.2.2:8792/print-smoke.bin -o /tmp/glyph.bin &amp;&amp; sudo timeout 15s tee /dev/usb/lp0 &lt; /tmp/glyph.bin &gt; /dev/null</textarea>
+<button id="copy">명령 복사</button>
+<p id="status" role="status"></p>
+<p>터미널 메뉴의 편집 → 붙여넣기를 선택하세요. 복사가 안 되면 위 명령을 길게 눌러 전체 선택 → 복사를 사용하세요.</p>
+<script>
+document.getElementById('copy').onclick=async()=>{
+ const field=document.getElementById('command');
+ const status=document.getElementById('status');
+ try{
+  if(navigator.clipboard && window.isSecureContext){await navigator.clipboard.writeText(field.value);}
+  else{field.focus();field.select();field.setSelectionRange(0,field.value.length);if(!document.execCommand('copy'))throw Error('copy');}
+  status.textContent='복사했습니다. 터미널에서 붙여넣으세요.';
+ }catch(e){status.textContent='자동 복사가 지원되지 않습니다. 명령을 길게 눌러 전체 선택 후 복사하세요.';}
+};
+</script></html>

@@ -1,0 +1,9 @@
+ultralytics==8.4.165
+opencv-python==4.14.0.94
+lap==0.5.14
+numpy==2.5.3
+certifi==2026.7.22
+torch==2.14.0
+torchvision==0.29.0
+pillow==13.0.0
+transformers==4.57.1

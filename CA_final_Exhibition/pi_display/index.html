@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CA Glyph Display</title>
+<style>
+html,body{margin:0;width:100%;height:100%;background:#fff;overflow:hidden}
+body{display:flex;align-items:center;justify-content:center}
+canvas{display:block;image-rendering:pixelated;flex:none}
+h1{position:fixed;top:12px;left:16px;margin:0;font:normal clamp(32px,2.3vw,44px)/1.15 Arial,sans-serif;color:#111}
+nav{position:fixed;bottom:14px;right:16px;display:flex;gap:6px}
+button{display:grid;place-content:center;gap:4px;width:72px;height:72px;padding:0;background:#e1e5e8;color:#131618;border:0.1px solid #81898f;border-radius:0;cursor:pointer}
+button[aria-pressed=true]{background:#bec6cb;border-color:#34393c}
+button:focus-visible{outline:2px solid #111;outline-offset:2px}
+#grid-button{grid-template-columns:repeat(2,10px)}
+#grid-button i{width:10px;height:10px;background:currentColor}
+#strip-button{grid-template-columns:repeat(5,6px)}
+#strip-button i{width:6px;height:8px;background:currentColor}
+#archive{position:fixed;inset:78px 16px 98px;overflow:auto;overflow-anchor:none}
+#tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(164px,1fr));gap:16px 8px;align-content:start}
+#tiles canvas{width:108px;height:108px;margin-top:4px}
+[hidden]{display:none!important}
+#labels{position:fixed;inset:0;pointer-events:none}
+.badge{display:inline-block;width:max-content;padding:3px 7px;background:#000;color:#fff;font:clamp(22px,1.6vw,30px)/1.15 monospace;white-space:nowrap}
+#labels .badge{position:absolute;transform:translateY(-100%)}
+#tiles figure{margin:0;justify-self:center;min-width:108px}
+</style>
+<h1>glyph history</h1>
+<section id="archive" aria-label="Completed glyphs" hidden><div id="tiles"></div><div id="sentinel"></div></section>
+<nav aria-label="Glyph view"><button id="grid-button" aria-label="All completed glyphs" title="All completed glyphs" aria-pressed="false"><i></i><i></i><i></i><i></i></button><button id="strip-button" aria-label="Live glyph strip" title="Live glyph strip" aria-pressed="true"><i></i><i></i><i></i><i></i><i></i></button></nav>
+<div id="labels"></div>
+<canvas id="live" aria-label="Live cellular automata glyphs"></canvas>
+<script>
+const canvas=document.getElementById('live'),context=canvas.getContext('2d');
+let latest=null;
+function validate(data){
+  if(data.version!==1||![4,5].includes(data.columns)||data.margin!==2||data.gap!==4||!Array.isArray(data.slots)||data.slots.length>data.columns)throw Error('Invalid display state');
+  for(const slot of data.slots){
+    if(!Array.isArray(slot.grid)||slot.grid.length!==36||!slot.grid.every(row=>typeof row==='string'&&/^[01]{36}$/.test(row)))throw Error('Invalid glyph');
+  }
+  return data;
+}
+function draw(){
+  if(!latest)return;
+  const {columns,margin,gap,slots}=latest;
+  const width=columns*36+(columns-1)*gap+2*margin,height=36+2*margin;
+  const ratio=window.devicePixelRatio||1;
+  const scale=Math.max(1,Math.floor(Math.min(innerWidth/width,innerHeight/height)*ratio));
+  if(canvas.width!==width*scale)canvas.width=width*scale;
+  if(canvas.height!==height*scale)canvas.height=height*scale;
+  canvas.style.width=canvas.width/ratio+'px';canvas.style.height=canvas.height/ratio+'px';
+  context.fillStyle='#fff';context.fillRect(0,0,canvas.width,canvas.height);
+  context.fillStyle='#000';
+  slots.forEach((slot,index)=>slot.grid.forEach((row,y)=>{
+    for(let x=0;x<36;x++)if(row[x]==='1')context.fillRect((margin+index*(36+gap)+x)*scale,(margin+y)*scale,scale,scale);
+  }));
+  const labels=document.getElementById('labels');
+  labels.replaceChildren();
+  const bounds=canvas.getBoundingClientRect(),cell=scale/ratio;
+  slots.forEach((slot,i)=>{
+    if(slot.number==null)return;
+    const tag=badge(slot.number);
+    tag.style.left=(bounds.left+(margin+i*(36+gap))*cell)+'px';
+    tag.style.top=(bounds.top+margin*cell-6)+'px';
+    labels.append(tag);
+  });
+  canvas.dataset.mode=latest.mode;canvas.dataset.revision=String(latest.revision);
+  canvas.dataset.columns=String(columns);
+}
+function badge(number){
+  const tag=document.createElement('span');tag.className='badge';tag.textContent='ID '+number;return tag;
+}
+const archive=document.getElementById('archive'),tiles=document.getElementById('tiles');
+const gridButton=document.getElementById('grid-button'),stripButton=document.getElementById('strip-button');
+const pageSize=64,anchors=[0],pages=new Map();
+let count=0,more=true,tailDirty=true,lastCompleted=null;
+let columns=0,rowHeight=0,rowGap=0,busy=false,dirty=false,retryTimer=0;
+let figures=new Map(),historyEpoch=0,pendingHistory=null;
+function makeFigure(item){
+  const figure=document.createElement('figure');
+  const tile=document.createElement('canvas');tile.width=36;tile.height=36;
+  figure.append(badge(item?.number??''),tile);
+  if(!item){figure.style.visibility='hidden';return figure;}
+  figure.dataset.number=String(item.number);tile.setAttribute('aria-label','Glyph '+item.number);
+  const ctx=tile.getContext('2d');
+  item.grid.forEach((row,y)=>{for(let x=0;x<36;x++)if(row[x]==='1')ctx.fillRect(x,y,1,1);});
+  return figure;
+}
+function measureArchive(){
+  const style=getComputedStyle(tiles);
+  columns=style.gridTemplateColumns.split(' ').length;
+  rowGap=parseFloat(style.rowGap);
+  const probe=makeFigure(null);probe.style.position='absolute';tiles.append(probe);
+  rowHeight=probe.getBoundingClientRect().height+rowGap;probe.remove();
+}
+function paintWindow(){
+  if(!columns)measureArchive();
+  const rows=Math.ceil(count/columns);
+  const firstRow=Math.min(rows,Math.max(0,Math.floor(archive.scrollTop/rowHeight)-1));
+  const endRow=Math.min(rows,Math.ceil((archive.scrollTop+archive.clientHeight)/rowHeight)+1);
+  const first=firstRow*columns,end=Math.min(count,endRow*columns);
+  const firstPage=Math.floor(first/pageSize),lastPage=Math.floor(Math.max(first,end-1)/pageSize);
+  for(const p of pages.keys())if(p<firstPage-1||p>lastPage+1)pages.delete(p);
+  let missing=null,changed=figures.size!==end-first;
+  const next=new Map();
+  for(let i=first;i<end;i++){
+    const p=Math.floor(i/pageSize),item=pages.get(p)?.[i%pageSize];
+    if(!item && missing===null)missing=p;
+    let node=figures.get(i);
+    if(!node || node.dataset.number!==(item?String(item.number):undefined)){
+      node=makeFigure(item);changed=true;
+    }
+    next.set(i,node);
+  }
+  tiles.style.paddingTop=(firstRow*rowHeight)+'px';
+  tiles.style.paddingBottom=((rows-endRow)*rowHeight)+'px';
+  if(changed)tiles.replaceChildren(...next.values());
+  figures=next;
+  return missing;
+}
+function loadHistory(){
+  dirty=true;
+  if(archive.hidden||busy||retryTimer)return;
+  busy=true;requestAnimationFrame(refreshHistory);
+}
+async function refreshHistory(){
+  try{
+    while(dirty && !archive.hidden){
+      dirty=false;
+      const missing=paintWindow();
+      const nearEnd=archive.scrollTop+archive.clientHeight>=archive.scrollHeight-100;
+      const append=missing===null && (more?nearEnd:tailDirty);
+      if(missing===null && !append)break;
+      const p=append?Math.floor(count/pageSize):missing;
+      if(append)tailDirty=false;
+      const epoch=historyEpoch;
+      pendingHistory=new AbortController();
+      const response=await fetch('/history?after='+anchors[p],{cache:'no-store',signal:pendingHistory.signal});
+      if(!response.ok)throw Error('History unavailable');
+      const batch=await response.json();
+      if(epoch!==historyEpoch){dirty=true;continue;}
+      pages.set(p,batch.items);
+      if(append){
+        count=p*pageSize+batch.items.length;more=batch.more;
+        if(batch.items.length===pageSize)anchors[p+1]=batch.items.at(-1).number;
+      }
+      dirty=true;
+    }
+  }catch(error){
+    if(error.name!=='AbortError'){
+      tailDirty=true;
+      retryTimer=setTimeout(()=>{retryTimer=0;loadHistory();},2000);
+    }
+  }finally{
+    pendingHistory=null;busy=false;
+    if(dirty)loadHistory();
+  }
+}
+archive.addEventListener('scroll',loadHistory);
+new ResizeObserver(()=>{columns=0;loadHistory();}).observe(archive);
+function view(grid){
+  archive.hidden=!grid;canvas.hidden=grid;document.getElementById("labels").hidden=grid;
+  gridButton.setAttribute('aria-pressed',String(grid));stripButton.setAttribute('aria-pressed',String(!grid));
+  if(grid){tailDirty=true;columns=0;loadHistory();}else draw();
+}
+gridButton.onclick=()=>view(true);stripButton.onclick=()=>view(false);
+const events=new EventSource('/events');
+events.onmessage=event=>{
+  const incoming=validate(JSON.parse(event.data));
+  const previousEpoch=latest?.history_epoch??'';
+  const nextEpoch=incoming.history_epoch??'';
+  const previousNumber=latest?.slots.at(-1)?.number??0;
+  const nextNumber=incoming.slots.at(-1)?.number??0;
+  const legacyReset=!previousEpoch && !nextEpoch && previousNumber>nextNumber &&
+    (nextNumber===0 || incoming.mode==='live' && latest.mode==='live');
+  const reset=previousEpoch!==nextEpoch || legacyReset;
+  if(reset){
+    historyEpoch++;
+    pendingHistory?.abort();clearTimeout(retryTimer);retryTimer=0;
+    pages.clear();anchors.splice(0,anchors.length,0);count=0;more=true;tailDirty=true;
+    figures.forEach(figure=>figure.remove());figures.clear();archive.scrollTop=0;
+  }
+  latest=incoming;
+  if(!canvas.hidden)draw();
+  const completed=latest.slots.filter(s=>s.complete).at(-1)?.id;
+  if(reset||completed!==lastCompleted){lastCompleted=completed;tailDirty=true;loadHistory();}
+  canvas.dataset.connection='connected';
+  document.title='CA Glyph Display';
+};
+events.onerror=()=>{
+  canvas.dataset.connection='disconnected';
+  document.title='CA Glyph Display - reconnecting';
+};
+addEventListener('resize',draw);
+</script>
+</html>

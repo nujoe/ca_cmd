@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RGB / People</title>
+  <style>
+    * { box-sizing: border-box; letter-spacing: 0; }
+    :root { font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; color: #171717; background: #f7f7f7; }
+    body { margin: 0; }
+    header, .controls, main, footer { padding: 18px 28px; }
+    header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; border-bottom: 1px solid #ccc; }
+    h1 { font-size: 20px; margin: 0; font-weight: 600; }
+    h2 { font-size: 13px; margin: 0; font-weight: 500; }
+    .status { color: #555; font: 12px ui-monospace, monospace; }
+    .controls { display: flex; align-items: center; flex-wrap: wrap; gap: 14px 24px; border-bottom: 1px solid #ccc; }
+    button, input { font: inherit; }
+    button { background: white; color: #171717; border: 1px solid #aaa; border-radius: 3px; padding: 8px 12px; cursor: pointer; }
+    button.primary { background: #171717; color: white; border-color: #171717; }
+    button:disabled { opacity: .4; cursor: default; }
+    button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid #237454; outline-offset: 3px; }
+    label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+    input[type=range] { width: 130px; accent-color: #171717; }
+    input[type=number] { width: 65px; padding: 5px; }
+    input[type=checkbox] { accent-color: #171717; }
+    output { font: 12px ui-monospace, monospace; min-width: 32px; }
+    .views { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+    figure { margin: 0; min-width: 0; }
+    figcaption { display: flex; justify-content: space-between; margin-bottom: 8px; gap: 8px; }
+    a { color: inherit; font-size: 12px; text-underline-offset: 3px; }
+    .screen { aspect-ratio: 4/3; background: #111; position: relative; }
+    canvas { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .data { margin-top: 26px; display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+    .table-wrap { margin-top: 10px; overflow: auto; max-height: 310px; }
+    table { width: 100%; border-collapse: collapse; font: 12px ui-monospace, monospace; }
+    th { color: #666; font-weight: 400; }
+    th, td { padding: 9px 6px; text-align: right; border-bottom: 1px solid #ddd; white-space: nowrap; }
+    th:first-child, td:first-child { text-align: left; }
+    .swatch { display: inline-block; width: 15px; height: 15px; vertical-align: middle; border: 1px solid #aaa; }
+    .r { color: #aa3333; } .g { color: #25713a; } .b { color: #3457ad; }
+    .notice { min-height: 20px; font-size: 13px; margin: 16px 0 0; color: #8a332d; overflow-wrap: anywhere; }
+    footer { display: flex; flex-wrap: wrap; gap: 18px; color: #555; font: 12px ui-monospace, monospace; border-top: 1px solid #ccc; }
+    .projection header, .projection .controls, .projection .data, .projection footer, .projection .notice, .projection figcaption { display: none; }
+    .projection main { padding: 0; }
+    .projection .views { display: block; }
+    .projection figure { display: none; }
+    .projection figure.selected { display: block; }
+    .projection .screen { width: 100vw; height: 100vh; aspect-ratio: auto; background: #000; }
+    @media (max-width: 760px) {
+      header, .controls, main, footer { padding: 14px; }
+      .views, .data { grid-template-columns: 1fr; }
+      .views { gap: 20px; } .data { gap: 24px; }
+      header { align-items: center; }
+    }
+  </style>
+</head>
+<body>
+  <header><h1>RGB / People</h1><span class="status" id="status" role="status">연결 중</span></header>
+  <div class="controls">
+    <button class="primary" id="start">카메라 시작</button>
+    <button id="stop" disabled>정지</button>
+    <label><input id="auto" type="checkbox" checked>자동 수집</label>
+    <label>수집 한도 <input id="capacity" type="number" min="1" max="100" value="12"></label>
+    <label for="threshold">검출 기준 <input id="threshold" type="range" min="0.05" max="0.95" step="0.05" value="0.45"><output id="threshold-value">0.45</output></label>
+  </div>
+  <main>
+    <div class="views">
+      <figure data-view="original"><figcaption><h2>01 / Camera</h2><a href="/output?view=original" target="_blank" rel="noopener">출력</a></figcaption><div class="screen"><canvas id="original" width="640" height="480"></canvas></div></figure>
+      <figure data-view="mask"><figcaption><h2>02 / Recognition</h2><a href="/output?view=mask" target="_blank" rel="noopener">출력</a></figcaption><div class="screen"><canvas id="mask" width="640" height="480"></canvas></div></figure>
+      <figure data-view="person"><figcaption><h2>03 / Original Color</h2><a href="/output?view=person" target="_blank" rel="noopener">출력</a></figcaption><div class="screen"><canvas id="person" width="640" height="480"></canvas></div></figure>
+    </div>
+    <p id="notice" class="notice" role="alert"></p>
+    <div class="data">
+      <section><h2>현재 감지 <span id="detected">0</span></h2><div class="table-wrap"><table><thead><tr><th>Track</th><th>Color</th><th class="r">R</th><th class="g">G</th><th class="b">B</th><th>감지</th></tr></thead><tbody id="people"></tbody></table></div></section>
+      <section><h2>대기열 <span id="queued">0 / 12</span></h2><div class="table-wrap"><table><thead><tr><th>순서</th><th>Color</th><th class="r">R</th><th class="g">G</th><th class="b">B</th><th>Track</th></tr></thead><tbody id="queue"></tbody></table></div></section>
+    </div>
+  </main>
+  <footer><span id="timing">-- ms / frame</span><span id="source">CAMERA</span><span id="collection">수집 대기</span></footer>
+  <script>
+    const $ = id => document.getElementById(id);
+    const projection = location.pathname === '/output';
+    const outputView = new URLSearchParams(location.search).get('view') || 'person';
+    if (projection) {
+      document.body.classList.add('projection');
+      document.querySelector(`[data-view="${['original','mask','person'].includes(outputView) ? outputView : 'person'}"]`).classList.add('selected');
+    }
+    let lastFrame = null, queueCount = 0, queueCapacity = 12, requestError = '', lastQueueRead = 0;
+    async function request(path, body) {
+      const options = body === undefined ? {} : {method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body)};
+      const response = await fetch(path, {...options, signal: AbortSignal.timeout(5000)});
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || response.statusText);
+      return data;
+    }
+    async function command(path, body = {}) {
+      try { requestError = ''; await request(path, body); }
+      catch (error) { requestError = error.message; $('notice').textContent = requestError; }
+    }
+    $('start').onclick = () => command('/api/start');
+    $('stop').onclick = () => command('/api/stop');
+    $('auto').onchange = event => command('/api/auto', {value: event.target.checked});
+    $('capacity').onchange = async event => { await command('/api/capacity', {value: Number(event.target.value)}); lastQueueRead = 0; };
+    $('threshold').oninput = event => $('threshold-value').value = Number(event.target.value).toFixed(2);
+    $('threshold').onchange = event => command('/api/threshold', {value: Number(event.target.value)});
+    const names = {starting:'모델·카메라 준비 중', running:'실시간', stopping:'카메라 정지 중', stopped:'정지', stale:'영상 지연', error:'입력 오류'};
+    function rgbCells(row, rgb) {
+      const swatchCell = row.insertCell();
+      const swatch = document.createElement('span'); swatch.className = 'swatch';
+      swatch.style.backgroundColor = rgb ? `rgb(${rgb.map(value => Math.round(value * 255)).join(',')})` : 'transparent';
+      swatchCell.append(swatch);
+      for (const value of rgb || [null, null, null]) row.insertCell().textContent = value === null ? '--' : value.toFixed(3);
+    }
+    function renderPeople(people) {
+      $('people').replaceChildren(); $('detected').textContent = people.length;
+      for (const person of people) {
+        const row = $('people').insertRow(); row.insertCell().textContent = person.track_id ?? '--';
+        rgbCells(row, person.rgb); row.insertCell().textContent = `${person.stable_seconds.toFixed(1)} s`;
+      }
+    }
+    async function readQueue() {
+      const data = await request('/api/queue'); queueCount = data.count; queueCapacity = data.capacity;
+      $('queued').textContent = `${queueCount} / ${queueCapacity}`;
+      if (document.activeElement !== $('capacity')) $('capacity').value = queueCapacity;
+      $('queue').replaceChildren();
+      data.items.forEach((item, index) => { const row = $('queue').insertRow(); row.insertCell().textContent = index + 1; rgbCells(row, item.rgb); row.insertCell().textContent = item.track_id; });
+    }
+    function clearImages() {
+      for (const name of ['original','mask','person']) { const canvas = $(name); canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height); }
+      lastFrame = null;
+    }
+    async function drawFrame(frame) {
+      const keys = projection ? [(['original','mask','person'].includes(outputView) ? outputView : 'person')] : ['original','mask','person'];
+      const images = await Promise.all(keys.map(async key => {
+        const image = new Image(); image.src = 'data:image/png;base64,' + frame.images[key]; await image.decode(); return image;
+      }));
+      keys.forEach((key, index) => { const canvas = $(key); canvas.width = frame.width; canvas.height = frame.height; canvas.getContext('2d').drawImage(images[index],0,0); });
+      if (!projection) {
+        const context = $('original').getContext('2d'); context.font = '14px monospace'; context.lineWidth = 1;
+        for (const person of frame.people) {
+          const [x,y,x2,y2] = person.box; context.strokeStyle = '#ffffff'; context.strokeRect(x,y,x2-x,y2-y);
+          context.fillStyle = '#000000'; context.fillRect(x,Math.max(0,y-20),65,20);
+          context.fillStyle = '#ffffff'; context.fillText(`#${person.track_id ?? '?'}`,x+4,Math.max(15,y-5));
+        }
+      }
+    }
+    async function poll() {
+      try {
+        const frame = await request('/api/frame');
+        $('status').textContent = names[frame.status] || frame.status;
+        $('notice').textContent = requestError || frame.error || '';
+        $('start').disabled = ['starting','running','stale','stopping'].includes(frame.status);
+        $('stop').disabled = ['stopped','error'].includes(frame.status);
+        $('auto').checked = frame.auto_collect;
+        if (document.activeElement !== $('threshold')) { $('threshold').value = frame.threshold; $('threshold-value').value = frame.threshold.toFixed(2); }
+        if (frame.images && frame.frame_id !== lastFrame) { await drawFrame(frame); lastFrame = frame.frame_id; }
+        else if (!frame.images) clearImages();
+        renderPeople(frame.people || []);
+        $('timing').textContent = frame.processing_ms ? `${frame.processing_ms.toFixed(0)} ms / frame` : '-- ms / frame';
+        $('source').textContent = frame.source === 'test-image' ? 'TEST IMAGE' : 'CAMERA';
+        if (!projection && Date.now() - lastQueueRead > 900) { await readQueue(); lastQueueRead = Date.now(); }
+        $('collection').textContent = queueCount >= queueCapacity ? '한도 도달 · 수집 정지' : frame.auto_collect ? '자동 수집' : '수집 일시정지';
+      } catch (error) { $('status').textContent = '서버 연결 끊김'; $('notice').textContent = error.message; clearImages(); renderPeople([]); }
+      setTimeout(poll, document.hidden ? 1000 : 200);
+    }
+    poll();
+  </script>
+</body>
+</html>
